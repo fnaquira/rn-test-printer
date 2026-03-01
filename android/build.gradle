@@ -19,3 +19,16 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Desactivar el repo de snapshots de Sonatype que hace timeout
+// El plugin de RN lo agrega automáticamente para nightlies, pero no es necesario
+// en builds con versiones estables (0.84.0)
+allprojects {
+    repositories.configureEach { repo ->
+        if (repo instanceof MavenArtifactRepository &&
+            repo.url.toString().contains("central.sonatype.com/repository/maven-snapshots")) {
+            // Restringir a un grupo inexistente para que nunca intente resolver desde ahí
+            repo.content { it.includeGroup("___disabled___") }
+        }
+    }
+}

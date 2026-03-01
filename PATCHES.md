@@ -210,6 +210,66 @@ if (Platform.Version >= 31) {
 
 ---
 
+## 5. Sonatype Snapshots hace timeout — dependencias no resuelven
+
+**Error:**
+```
+Could not resolve com.facebook.react:react-android:0.84.0.
+> Repository maven is disabled due to earlier error below:
+  > Could not GET 'https://central.sonatype.com/repository/maven-snapshots/...'
+  > Connect to central.sonatype.com:443 [...] failed: Read timed out
+```
+
+**Causa:** El plugin `com.facebook.react.rootproject` de React Native agrega
+automáticamente `https://central.sonatype.com/repository/maven-snapshots/` como
+repositorio Maven (para usuarios de nightlies). Si ese servidor hace timeout en tu
+red, Gradle falla al resolver **todas** las dependencias de React Native, incluso
+las que están en Maven Central.
+
+Esto ocurre en el archivo del plugin de RN:
+`node_modules/@react-native/gradle-plugin/.../DependencyUtils.kt` línea 71:
+```kotlin
+mavenRepoFromUrl("https://central.sonatype.com/repository/maven-snapshots/")
+```
+
+**Solución:** Agregar en `android/build.gradle` (después del `apply plugin`):
+```groovy
+apply plugin: "com.facebook.react.rootproject"
+
+// Desactivar el repo de snapshots de Sonatype que hace timeout
+// El plugin de RN lo agrega automáticamente para nightlies, pero no es necesario
+// en builds con versiones estables (0.84.0)
+allprojects {
+    repositories.configureEach { repo ->
+        if (repo instanceof MavenArtifactRepository &&
+            repo.url.toString().contains("central.sonatype.com/repository/maven-snapshots")) {
+            // Restringir a un grupo inexistente para que nunca intente resolver desde ahí
+            repo.content { it.includeGroup("___disabled___") }
+        }
+    }
+}
+```
+
+**Por qué funciona:** `includeGroup("___disabled___")` le dice a Gradle que ese
+repositorio solo contiene el grupo `___disabled___` (que no existe). Gradle nunca
+intentará resolver paquetes reales desde ahí, eliminando el timeout.
+
+**No es un patch-package** porque no se modifica `node_modules`. Es una configuración
+a nivel de proyecto en `android/build.gradle`.
+
+**Cómo diagnosticar:** Verificar conectividad a los repos Maven:
+```bash
+# Maven Central (debe responder 200 rápido)
+curl -s -o /dev/null -w "%{http_code} %{time_total}s" \
+  "https://repo1.maven.org/maven2/com/facebook/react/react-android/0.84.0/react-android-0.84.0.pom"
+
+# Sonatype Snapshots (si hace timeout, este es el problema)
+curl -s -o /dev/null -w "%{http_code} %{time_total}s" --connect-timeout 10 \
+  "https://central.sonatype.com/repository/maven-snapshots/"
+```
+
+---
+
 ## Resumen rápido de archivos modificados
 
 | Archivo | Cambio |
@@ -219,6 +279,7 @@ if (Platform.Version >= 31) {
 | `node_modules/.../build.gradle` | Reemplazar jcenter, actualizar SDK versions |
 | `patches/@ccdilan+...+0.2.0.patch` | Patch persistente del build.gradle |
 | `package.json` | `postinstall: "npx patch-package"` |
+| `android/build.gradle` | Desactivar repo Sonatype snapshots (timeout) |
 | `android/app/src/main/AndroidManifest.xml` | Permisos Bluetooth legacy + API 31+ |
 
 ---
